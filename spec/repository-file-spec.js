@@ -222,7 +222,8 @@ describe("RepositoryFile", function () {
           spyOn(lumine.notifications, "addWarning");
           repositoryFile.open();
           expect(lumine.notifications.addWarning).toHaveBeenCalledWith(
-            "No URL defined for remote: null",
+            "No URL is defined for this remote",
+            { detail: "Remote: null" },
           );
         });
       });

@@ -41,6 +41,13 @@
       "default": true
     }
   },
+  "consumedServices": {
+    "tree-view.selection": {
+      "versions": {
+        "^1.0.0": "consumeTreeViewSelection"
+      }
+    }
+  },
   "providedServices": {
     "background-tips.provider": {
       "versions": {

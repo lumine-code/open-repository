@@ -43,6 +43,11 @@ git config lumine.open-repository.provider gitlab
 
 `provider` accepts `github`, `gitlab`, or `bitbucket`, which is handy for self-hosted instances whose domain does not reveal the host.
 
+## Services
+
+- `tree-view.selection` supplies the path for commands invoked from the tree.
+- `background-tips.provider` supplies tips for opening files and blame views on the web.
+
 ## Contributing
 
 Got ideas to make this package better, found a bug, or want to help add new features? Just drop your thoughts on GitHub. Any feedback is welcome!

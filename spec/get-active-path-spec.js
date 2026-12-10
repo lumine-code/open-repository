@@ -11,7 +11,6 @@ describe("getActivePath", function () {
   beforeEach(async function () {
     workspaceElement = lumine.views.getView(lumine.workspace);
     await lumine.packages.activatePackage("tabs");
-    await lumine.packages.activatePackage("tree-view");
     lumine.project.setPaths([projectPath]);
   });
 
@@ -39,40 +38,28 @@ describe("getActivePath", function () {
     expect(getActivePath(lumine.views.getView(first))).toBe(file1);
   });
 
-  // Driven against the shape `getActivePath` actually reads rather than a live
-  // tree view: the rows are virtualized, so a real one renders no entry at all
-  // unless it is in the document with a height, and none of that is this
-  // function's contract. What is its contract is the `.entry.selected` element
-  // inside a `.tree-view`, carrying the `getPath` that tree-row-view.js puts on
-  // every row.
-  it("returns the selected entry's path when called from the tree view", () => {
+  it("uses the primary selection snapshot when invoked from the tree surface", () => {
     const treeView = document.createElement("div");
     treeView.classList.add("tree-view");
+    const first = { path: file1, kind: "file" };
+    const primary = { path: file2, kind: "file" };
+    const selection = {
+      getEntryForTarget: () => null,
+      getSelectionSnapshot: () => ({ entries: [first, primary], primary }),
+    };
 
-    const unselected = document.createElement("li");
-    unselected.classList.add("entry");
-    unselected.getPath = () => file2;
-
-    const selected = document.createElement("li");
-    selected.classList.add("entry", "selected");
-    selected.getPath = () => file1;
-
-    treeView.append(unselected, selected);
-
-    expect(getActivePath(selected)).toBe(file1);
+    expect(getActivePath(treeView, undefined, selection)).toBe(file2);
+    expect(getActivePath(workspaceElement, undefined, selection)).toBe(projectPath);
   });
 
-  it("ignores a selected special-root header, which has no real directory", () => {
-    const treeView = document.createElement("div");
-    treeView.classList.add("tree-view");
+  it("ignores a clicked synthetic root even with a real selection and project", () => {
+    const target = document.createElement("span");
+    const selection = {
+      getEntryForTarget: () => ({ path: null, kind: "synthetic-root" }),
+      getSelectionSnapshot: () => ({ primary: { path: file1, kind: "file" } }),
+    };
 
-    const specialRoot = document.createElement("li");
-    specialRoot.classList.add("entry", "selected", "tree-view-special-root");
-    specialRoot.getPath = () => "special-root://recent";
-
-    treeView.append(specialRoot);
-
-    expect(getActivePath(specialRoot)).toBeUndefined();
+    expect(getActivePath(target, undefined, selection)).toBeUndefined();
   });
 
   it("reads the inactive tab's item without the tab title's path metadata", async function () {

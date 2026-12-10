@@ -1,14 +1,16 @@
 const path = require("node:path");
+const { CompositeDisposable, Disposable } = require("lumine");
 
 const firstFile = path.join(__dirname, "fixtures/project/file1.txt");
 const secondFile = path.join(__dirname, "fixtures/project/file2.txt");
 
 describe("Open Repository menu context", () => {
-  let pack;
+  let pack, treeProviders;
 
   beforeEach(async () => {
     jasmine.attachToDOM(lumine.workspace.getElement());
     pack = await lumine.packages.activatePackage("open-repository");
+    treeProviders = new CompositeDisposable();
     spyOn(lumine.notifications, "addWarning");
     spyOn(lumine.project, "getPaths").and.returnValue([]);
     spyOn(lumine.workspace, "getActiveTextEditor").and.returnValue(null);
@@ -18,7 +20,17 @@ describe("Open Repository menu context", () => {
     if (jasmine.isSpy(lumine.repositories.getForPath))
       lumine.repositories.getForPath.and.callThrough();
     await lumine.packages.deactivatePackage("open-repository");
+    treeProviders.dispose();
   });
+
+  function provideTreeSelection(methods) {
+    const registration = lumine.packages.serviceHub.provide("tree-view.selection", "1.0.0", {
+      onDidChangeSelection: () => new Disposable(),
+      ...methods,
+    });
+    treeProviders.add(registration);
+    return registration;
+  }
 
   it("disables repository actions when an unsaved item has no repository path", () => {
     spyOn(lumine.workspace, "getActivePaneItem").and.returnValue({ getPath: () => undefined });
@@ -103,5 +115,70 @@ describe("Open Repository menu context", () => {
 
     expect(lumine.commands.canDispatch(active.getElement(), "open-repository:file")).toBeTrue();
     expect(lumine.commands.canDispatch(target, "open-repository:file")).toBeFalse();
+  });
+
+  it("keeps the clicked tree entry while repository resolution is pending", async () => {
+    const target = document.createElement("span");
+    lumine.workspace.getElement().append(target);
+    let clickedPath = firstFile;
+    provideTreeSelection({
+      getEntryForTarget: (element) =>
+        element === target ? { path: clickedPath, kind: "file" } : null,
+      getSelectionSnapshot: () => ({ primary: { path: secondFile, kind: "file" } }),
+    });
+    spyOn(lumine.repositories, "getForPath").and.callFake((filePath) =>
+      filePath === firstFile ? {} : null,
+    );
+    const RepositoryFile = require(path.join(pack.path, "lib/repository-file"));
+    const open = jasmine.createSpy("open repository URL");
+    const { promise: pending, resolve: resolveFile } = Promise.withResolvers();
+    const fromPath = spyOn(RepositoryFile, "fromPath").and.returnValue(pending);
+    const popup = lumine.contextMenu.show(target, [
+      { label: "Open File on Web", command: "open-repository:file" },
+    ]);
+    const [item] = popup.rootList.items;
+
+    expect(item.enabled).toBeTrue();
+    item.activate();
+    await Promise.resolve();
+    expect(fromPath).toHaveBeenCalledTimes(1);
+    const [openedPath, { signal }] = fromPath.calls.mostRecent().args;
+    expect(openedPath).toBe(firstFile);
+    expect(signal.aborted).toBeFalse();
+    expect(() => signal.throwIfAborted()).not.toThrow();
+    clickedPath = secondFile;
+    resolveFile({ open });
+    await pending;
+
+    expect(open).toHaveBeenCalledTimes(1);
+    popup.close();
+    target.remove();
+  });
+
+  it("restores the prior provider when an overlapping selection provider disconnects", () => {
+    const tree = document.createElement("div");
+    tree.className = "tree-view";
+    lumine.workspace.getElement().append(tree);
+    spyOn(lumine.repositories, "getForPath").and.callFake((filePath) =>
+      filePath === firstFile ? {} : null,
+    );
+    const providerFor = (filePath) =>
+      provideTreeSelection({
+        getEntryForTarget: () => null,
+        getSelectionSnapshot: () => ({ primary: { path: filePath, kind: "file" } }),
+      });
+    const first = providerFor(firstFile);
+    const second = providerFor(secondFile);
+    const isAvailable = () => lumine.commands.canDispatch(tree, "open-repository:file");
+
+    expect(isAvailable()).toBeFalse();
+    second.dispose();
+    expect(isAvailable()).toBeTrue();
+    provideTreeSelection({
+      getSelectionSnapshot: () => ({ primary: { path: firstFile, kind: "file" } }),
+    });
+    first.dispose();
+    expect(isAvailable()).toBeFalse();
+    tree.remove();
   });
 });

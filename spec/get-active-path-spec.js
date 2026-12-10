@@ -75,13 +75,13 @@ describe("getActivePath", function () {
     expect(getActivePath(specialRoot)).toBeUndefined();
   });
 
-  it("returns file path when tab is selected", async function () {
+  it("reads the inactive tab's item without the tab title's path metadata", async function () {
     await lumine.workspace.open(file1);
     await lumine.workspace.open(file2);
-    const file1Target = workspaceElement.querySelector(".tab-bar [data-name='file1.txt']");
+    const inactiveTitle = workspaceElement.querySelector(".tab:not(.active) .title");
+    delete inactiveTitle.dataset.path;
 
-    const itemPath = getActivePath(file1Target);
-    expect(itemPath).toBe(file1);
+    expect(getActivePath(inactiveTitle.querySelector(".tab-label"))).toBe(file1);
   });
 
   it("returns project when active pane is not a file", async function () {

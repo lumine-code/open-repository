@@ -3,7 +3,6 @@ const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
 const fs = require("@lumine-code/fs-plus");
 const path = require("path");
-const temp = require("@lumine-code/fs-temp");
 const RepositoryFile = require("../../lib/repository-file");
 
 describe("RepositoryFile", function () {
@@ -66,10 +65,8 @@ describe("RepositoryFile", function () {
       return path.join(__dirname, "../../spec/fixtures", `${fixtureName}.git`);
     }
 
-    // The renderer owns this private profile and removes it before quitting.
-    // Process exit hooks may never run when Electron closes the test window.
     function createWorkingDir() {
-      return temp.mkdirSync({ dir: lumine.getConfigDirPath(), prefix: "repository-" });
+      return globalThis.createTempDirectory("repository-");
     }
 
     function setupWorkingDir(fixtureName) {

@@ -1,14 +1,16 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
 const fs = require("node:fs"),
   os = require("node:os"),
   path = require("node:path");
 describe("Repository URL metadata boundaries", () => {
   let repository, editor, directory, root, RepositoryFile, file, clipboard, browser;
-  beforeEach(async () => {
-    jasmine.useRealClock();
+  beforeEach(async (t) => {
     for (const name of ["openPath", "openExternal", "openApplication", "showItemInFolder"])
-      spyOn(lumine.shell, name).and.resolveTo("");
+      t.mock.method(lumine.shell, name, async () => "");
     browser = lumine.shell.openExternal;
-    clipboard = spyOn(lumine.clipboard, "write");
+    clipboard = t.mock.method(lumine.clipboard, "write", () => {});
     root = fs.realpathSync.native(os.tmpdir());
     directory = fs.realpathSync.native(
       fs.mkdtempSync(path.join(root, "open-repository-metadata-")),
@@ -43,18 +45,22 @@ describe("Repository URL metadata boundaries", () => {
       retryDelay: 50,
     });
   });
-  it("declines a permalink before the actual repository has its first commit", async () => {
+  it("declines a permalink before the actual repository has its first commit", async (t) => {
     const value = await RepositoryFile.fromPath(file);
-    const warning = spyOn(lumine.notifications, "addWarning");
-    expect(value.headSha).toBeNull();
-    expect(() => value.copyURL()).not.toThrow();
-    expect(clipboard).not.toHaveBeenCalled();
-    expect(warning).toHaveBeenCalled();
+    const warning = t.mock.method(lumine.notifications, "addWarning", () => {});
+    assert.equal(value.headSha, null);
+    assert.doesNotThrow(() => value.copyURL());
+    assert.equal(clipboard.mock.callCount(), 0);
+    assert.ok(warning.mock.callCount() > 0);
   });
   it("keeps ordinary branch comparison in an actual unborn main repository", async () => {
     const value = await RepositoryFile.fromPath(file);
-    expect(() => value.openBranchCompare()).not.toThrow();
-    expect(browser).toHaveBeenCalledWith("https://github.com/controlled/owned/compare/main");
+    assert.doesNotThrow(() => value.openBranchCompare());
+    assert.ok(
+      browser.mock.calls.some((call) =>
+        isDeepStrictEqual(call.arguments, ["https://github.com/controlled/owned/compare/main"]),
+      ),
+    );
   });
   it("encodes the configured branch name in a real Git configuration URL", async () => {
     const operations = repository.getOperations();
@@ -63,8 +69,12 @@ describe("Repository URL metadata boundaries", () => {
     await operations.setConfig("lumine.open-repository.branch", "feature#topic");
     const value = await RepositoryFile.fromPath(file);
     value.open();
-    expect(browser).toHaveBeenCalledWith(
-      "https://github.com/controlled/owned/blob/feature%23topic/example.txt",
+    assert.ok(
+      browser.mock.calls.some((call) =>
+        isDeepStrictEqual(call.arguments, [
+          "https://github.com/controlled/owned/blob/feature%23topic/example.txt",
+        ]),
+      ),
     );
   });
   it("encodes an actual wiki filename instead of treating its hash as a browser fragment", async () => {
@@ -73,19 +83,33 @@ describe("Repository URL metadata boundaries", () => {
     const wiki = path.join(directory, "Page#topic.md");
     fs.writeFileSync(wiki, "Wiki source\n");
     const value = await RepositoryFile.fromPath(wiki);
-    expect(value.type).toBe("wiki");
+    assert.equal(value.type, "wiki");
     value.open();
-    expect(browser).toHaveBeenCalledWith("https://github.com/controlled/owned/wiki/Page%23topic");
+    assert.ok(
+      browser.mock.calls.some((call) =>
+        isDeepStrictEqual(call.arguments, [
+          "https://github.com/controlled/owned/wiki/Page%23topic",
+        ]),
+      ),
+    );
     await operations.stageFiles(["Page#topic.md"]);
     await operations.commit("Controlled wiki baseline");
     const committed = await RepositoryFile.fromPath(wiki);
     committed.history();
-    expect(browser).toHaveBeenCalledWith(
-      "https://github.com/controlled/owned/wiki/Page%23topic/_history",
+    assert.ok(
+      browser.mock.calls.some((call) =>
+        isDeepStrictEqual(call.arguments, [
+          "https://github.com/controlled/owned/wiki/Page%23topic/_history",
+        ]),
+      ),
     );
     committed.copyURL();
-    expect(clipboard).toHaveBeenCalledWith(
-      `https://github.com/controlled/owned/wiki/Page%23topic/${committed.headSha}`,
+    assert.ok(
+      clipboard.mock.calls.some((call) =>
+        isDeepStrictEqual(call.arguments, [
+          `https://github.com/controlled/owned/wiki/Page%23topic/${committed.headSha}`,
+        ]),
+      ),
     );
   });
 });

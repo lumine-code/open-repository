@@ -1,10 +1,12 @@
+const { describe, beforeEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const path = require("path");
-const getActivePath = require("../lib/get-active-path");
+const getActivePath = require("../../lib/get-active-path");
 
-const projectPath = path.resolve(__dirname, "./fixtures/project/");
-const file1 = path.resolve(__dirname, "./fixtures/project/file1.txt");
-const file2 = path.resolve(__dirname, "./fixtures/project/file2.txt");
-const img1 = path.resolve(__dirname, "./fixtures/project/img1.png");
+const projectPath = path.resolve(__dirname, "../../spec/fixtures/project/");
+const file1 = path.resolve(__dirname, "../../spec/fixtures/project/file1.txt");
+const file2 = path.resolve(__dirname, "../../spec/fixtures/project/file2.txt");
+const img1 = path.resolve(__dirname, "../../spec/fixtures/project/img1.png");
 
 describe("getActivePath", function () {
   let workspaceElement;
@@ -16,12 +18,12 @@ describe("getActivePath", function () {
 
   it("returns project path when no target", function () {
     const itemPath = getActivePath();
-    expect(itemPath).toBe(projectPath);
+    assert.equal(itemPath, projectPath);
   });
 
   it("returns project path when nothing open", function () {
     const itemPath = getActivePath(workspaceElement);
-    expect(itemPath).toBe(projectPath);
+    assert.equal(itemPath, projectPath);
   });
 
   it("returns active file path when workspace is selected", async function () {
@@ -29,13 +31,13 @@ describe("getActivePath", function () {
     await lumine.workspace.open(file2);
 
     const itemPath = getActivePath(workspaceElement);
-    expect(itemPath).toBe(file2);
+    assert.equal(itemPath, file2);
   });
 
   it("returns the target editor's path while another file is active", async () => {
     const first = await lumine.workspace.open(file1);
     await lumine.workspace.open(file2);
-    expect(getActivePath(lumine.views.getView(first))).toBe(file1);
+    assert.equal(getActivePath(lumine.views.getView(first)), file1);
   });
 
   it("uses the primary selection snapshot when invoked from the tree surface", () => {
@@ -48,8 +50,8 @@ describe("getActivePath", function () {
       getSelectionSnapshot: () => ({ entries: [first, primary], primary }),
     };
 
-    expect(getActivePath(treeView, undefined, selection)).toBe(file2);
-    expect(getActivePath(workspaceElement, undefined, selection)).toBe(projectPath);
+    assert.equal(getActivePath(treeView, undefined, selection), file2);
+    assert.equal(getActivePath(workspaceElement, undefined, selection), projectPath);
   });
 
   it("ignores a clicked synthetic root even with a real selection and project", () => {
@@ -59,7 +61,7 @@ describe("getActivePath", function () {
       getSelectionSnapshot: () => ({ primary: { path: file1, kind: "file" } }),
     };
 
-    expect(getActivePath(target, undefined, selection)).toBeUndefined();
+    assert.equal(getActivePath(target, undefined, selection), undefined);
   });
 
   it("reads the inactive tab's item without the tab title's path metadata", async function () {
@@ -68,7 +70,7 @@ describe("getActivePath", function () {
     const inactiveTitle = workspaceElement.querySelector(".tab:not(.active) .title");
     delete inactiveTitle.dataset.path;
 
-    expect(getActivePath(inactiveTitle.querySelector(".tab-label"))).toBe(file1);
+    assert.equal(getActivePath(inactiveTitle.querySelector(".tab-label")), file1);
   });
 
   it("returns project when active pane is not a file", async function () {
@@ -77,7 +79,7 @@ describe("getActivePath", function () {
     await lumine.workspace.open("lumine://config");
 
     const itemPath = getActivePath(workspaceElement);
-    expect(itemPath).toBe(projectPath);
+    assert.equal(itemPath, projectPath);
   });
 
   // A stand-in for any non-editor pane item that knows its path — image-editor
@@ -92,6 +94,6 @@ describe("getActivePath", function () {
     });
 
     const itemPath = getActivePath(workspaceElement);
-    expect(itemPath).toBe(img1);
+    assert.equal(itemPath, img1);
   });
 });

@@ -1,42 +1,50 @@
-const RepositoryFile = require("../lib/repository-file");
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
+const RepositoryFile = require("../../lib/repository-file");
 
 describe("RepositoryFile config loading", () => {
-  it("awaits asynchronous repository resolution before loading Git data", async () => {
+  it("awaits asynchronous repository resolution before loading Git data", async (t) => {
     let resolveRepository;
     const repositoryPromise = new Promise((resolve) => {
       resolveRepository = resolve;
     });
-    const ensureRefsSnapshot = jasmine
-      .createSpy("ensureRefsSnapshot")
-      .and.resolveTo({ head: null, remotes: [] });
+    const mockResult = { head: null, remotes: [] };
+    const ensureRefsSnapshot = t.mock.fn(async () => mockResult);
     const repo = {
       ensureRefsSnapshot,
       getConfigValuesAsync: () => Promise.resolve({}),
     };
-    const resolveForPath = spyOn(lumine.repositories, "resolveForPath").and.returnValue(
-      repositoryPromise,
+    const resolveForPath = t.mock.method(
+      lumine.repositories,
+      "resolveForPath",
+      () => repositoryPromise,
     );
 
     const filePromise = RepositoryFile.fromPath("/repo/file.txt");
 
-    expect(ensureRefsSnapshot).not.toHaveBeenCalled();
+    assert.equal(ensureRefsSnapshot.mock.callCount(), 0);
     resolveRepository(repo);
 
     const file = await filePromise;
-    expect(resolveForPath).toHaveBeenCalledWith("/repo/file.txt");
-    expect(ensureRefsSnapshot).toHaveBeenCalledTimes(1);
-    expect(file.repo).toBe(repo);
+    assert.ok(
+      resolveForPath.mock.calls.some((call) =>
+        isDeepStrictEqual(call.arguments, ["/repo/file.txt"]),
+      ),
+    );
+    assert.equal(ensureRefsSnapshot.mock.callCount(), 1);
+    assert.equal(file.repo, repo);
   });
 
   it("does not discover a repository in the constructor", () => {
     const file = new RepositoryFile("/repo/file.txt");
 
-    expect(file.repo).toBeNull();
+    assert.equal(file.repo, null);
   });
 
-  it("loads related Git config values in batches", async () => {
+  it("loads related Git config values in batches", async (t) => {
     const file = new RepositoryFile("/repo/file.txt");
-    const getConfigValuesAsync = jasmine.createSpy("getConfigValuesAsync").and.callFake((keys) =>
+    const getConfigValuesAsync = t.mock.fn((keys) =>
       Promise.resolve(
         Object.fromEntries(
           keys.map((key) => {
@@ -64,12 +72,12 @@ describe("RepositoryFile config loading", () => {
         }),
       getConfigValuesAsync,
     };
-    spyOn(lumine.repositories, "resolveForPath").and.resolveTo(repo);
+    t.mock.method(lumine.repositories, "resolveForPath", async () => repo);
 
     await file.load();
 
-    expect(getConfigValuesAsync).toHaveBeenCalledTimes(1);
-    expect(getConfigValuesAsync).toHaveBeenCalledWith(
+    assert.equal(getConfigValuesAsync.mock.callCount(), 1);
+    assert.deepEqual(getConfigValuesAsync.mock.calls[0].arguments, [
       [
         "lumine.open-repository.provider",
         "lumine.open-repository.remote",
@@ -78,7 +86,7 @@ describe("RepositoryFile config loading", () => {
         "branch.main.merge",
       ],
       { signal: undefined },
-    );
-    expect(file.gitURL()).toBe("https://github.com/owner/repo.git");
+    ]);
+    assert.equal(file.gitURL(), "https://github.com/owner/repo.git");
   });
 });

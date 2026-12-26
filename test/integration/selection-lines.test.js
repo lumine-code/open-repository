@@ -1,3 +1,5 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -5,12 +7,11 @@ const path = require("node:path");
 describe("Repository URLs for editor selections", () => {
   let root, directory, repository, editor, value, copy;
 
-  beforeEach(async () => {
-    jasmine.useRealClock();
+  beforeEach(async (t) => {
     for (const method of ["openExternal", "openPath", "showItemInFolder", "openApplication"])
-      spyOn(lumine.shell, method).and.resolveTo();
-    spyOn(lumine.application, "openWindow").and.resolveTo();
-    copy = spyOn(lumine.clipboard, "write");
+      t.mock.method(lumine.shell, method, async () => {});
+    t.mock.method(lumine.application, "openWindow", async () => {});
+    copy = t.mock.method(lumine.clipboard, "write", () => {});
     root = fs.realpathSync.native(os.tmpdir());
     directory = fs.realpathSync.native(fs.mkdtempSync(path.join(root, "repository-lines-")));
     repository = await lumine.repositories.initialize(directory, { initialBranch: "main" });
@@ -91,7 +92,10 @@ describe("Repository URLs for editor selections", () => {
     it(`copies exactly the lines covered by ${name}`, () => {
       editor.setSelectedBufferRange(range);
       value.copyURL(editor.getSelectedBufferRange());
-      expect(copy).toHaveBeenCalledOnceWith(value.shaURL() + suffix);
+      assert.deepEqual(
+        copy.mock.calls.map((call) => call.arguments),
+        [[value.shaURL() + suffix]],
+      );
     });
   }
 });

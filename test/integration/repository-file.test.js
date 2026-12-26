@@ -1,53 +1,79 @@
+const { describe, it, beforeEach } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
 const fs = require("@lumine-code/fs-plus");
 const path = require("path");
-const temp = require("@lumine-code/fs-temp").track();
-const RepositoryFile = require("../lib/repository-file");
+const temp = require("@lumine-code/fs-temp");
+const RepositoryFile = require("../../lib/repository-file");
 
 describe("RepositoryFile", function () {
   let repositoryFile;
   let editor;
 
-  it("cancels pending URL reads and suppresses browser actions after deactivation", async () => {
-    jasmine.attachToDOM(lumine.workspace.getElement());
+  it("cancels pending URL reads and suppresses browser actions after deactivation", async (testContext) => {
+    globalThis.attachToDOM(lumine.workspace.getElement());
     const pack = await lumine.packages.activatePackage("open-repository");
     await lumine.workspace.open(__filename);
     let finishRefs;
     const snapshot = new Promise((resolve) => {
       finishRefs = resolve;
     });
-    const refs = jasmine.createSpy("ensureRefsSnapshot").and.returnValue(snapshot);
+    const refs = testContext.mock.fn(() => snapshot);
     const repository = {
       ensureRefsSnapshot: refs,
       getConfigValuesAsync: async () => ({}),
       getWorkingDirectory: () => path.dirname(__filename),
     };
-    spyOn(lumine.repositories, "getForPath").and.returnValue(repository);
-    spyOn(lumine.repositories, "resolveForPath").and.resolveTo(repository);
-    const openExternal = spyOn(lumine.shell, "openExternal").and.resolveTo();
+    const originalGetForPath = lumine.repositories.getForPath;
+    testContext.mock.method(lumine.repositories, "getForPath", () => repository);
+    testContext.mock.method(lumine.repositories, "resolveForPath", async () => repository);
+    const openExternal = testContext.mock.method(lumine.shell, "openExternal", async () => {});
     lumine.commands.dispatch(lumine.workspace.getElement(), "open-repository:repository");
-    await conditionPromise(() => refs.calls.count() > 0);
-    const signal = refs.calls.mostRecent().args[0].signal;
+    await conditionPromise(() => refs.mock.callCount() > 0);
+    const signal = refs.mock.calls.at(-1).arguments[0].signal;
     await lumine.packages.deactivatePackage("open-repository");
-    expect(signal.aborted).toBe(true);
+    assert.equal(signal.aborted, true);
     finishRefs({
       head: { name: "master", oid: "123" },
       remotes: [{ name: "origin", fetchUrl: "https://github.com/team/repo" }],
     });
     await flushMicrotasks();
-    expect(pack.mainModule.pendingRequests.size).toBe(0);
-    expect(openExternal).not.toHaveBeenCalled();
-    lumine.repositories.getForPath.and.callThrough();
+    assert.ok(pack.mainModule.pendingRequests.size === 0);
+    assert.equal(openExternal.mock.callCount(), 0);
+    lumine.repositories.getForPath.mock.mockImplementation(originalGetForPath);
   });
 
   describe("commands", () => {
     let workingDirPath;
 
+    function assertOpened(url) {
+      const calls = repositoryFile.openURLInBrowser.mock.calls;
+      assert.deepEqual(
+        calls.map((call) => call.arguments),
+        [[url]],
+      );
+    }
+
+    function assertWarning(...args) {
+      const calls = lumine.notifications.addWarning.mock.calls;
+      assert.ok(
+        calls.some((call) => isDeepStrictEqual(call.arguments, args)),
+        args[0],
+      );
+    }
+
     function fixturePath(fixtureName) {
-      return path.join(__dirname, "fixtures", `${fixtureName}.git`);
+      return path.join(__dirname, "../../spec/fixtures", `${fixtureName}.git`);
+    }
+
+    // The renderer owns this private profile and removes it before quitting.
+    // Process exit hooks may never run when Electron closes the test window.
+    function createWorkingDir() {
+      return temp.mkdirSync({ dir: lumine.getConfigDirPath(), prefix: "repository-" });
     }
 
     function setupWorkingDir(fixtureName) {
-      workingDirPath = temp.mkdirSync("open-repository-working-dir-");
+      workingDirPath = createWorkingDir();
       fs.copySync(fixturePath(fixtureName), path.join(workingDirPath, ".git"));
 
       let subdirectoryPath = path.join(workingDirPath, "some-dir");
@@ -73,35 +99,33 @@ describe("RepositoryFile", function () {
           await setupRepositoryFile();
         });
 
-        it("opens the GitHub.com blob URL for the file", () => {
-          spyOn(repositoryFile, "openURLInBrowser");
+        it("opens the GitHub.com blob URL for the file", (testContext) => {
+          testContext.mock.method(repositoryFile, "openURLInBrowser", () => {});
           repositoryFile.open();
-          expect(repositoryFile.openURLInBrowser).toHaveBeenCalledWith(
-            "https://github.com/some-user/some-repo/blob/master/some-dir/some-file.md",
-          );
+          assertOpened("https://github.com/some-user/some-repo/blob/master/some-dir/some-file.md");
         });
 
         describe("when text is selected", () => {
-          it("opens the GitHub.com blob URL for the file with the selection range in the hash", () => {
+          it("opens the GitHub.com blob URL for the file with the selection range in the hash", (testContext) => {
             lumine.config.set("open-repository.includeLineNumbersInUrls", true);
-            spyOn(repositoryFile, "openURLInBrowser");
+            testContext.mock.method(repositoryFile, "openURLInBrowser", () => {});
             repositoryFile.open([
               [0, 0],
               [1, 1],
             ]);
-            expect(repositoryFile.openURLInBrowser).toHaveBeenCalledWith(
+            assertOpened(
               "https://github.com/some-user/some-repo/blob/master/some-dir/some-file.md#L1-L2",
             );
           });
         });
 
         describe("when the file has a '#' in its name", () => {
-          it("opens the GitHub.com blob URL for the file", async () => {
+          it("opens the GitHub.com blob URL for the file", async (testContext) => {
             editor = await lumine.workspace.open("a/b#/test#hash.md");
             repositoryFile = await RepositoryFile.fromPath(editor.getPath());
-            spyOn(repositoryFile, "openURLInBrowser");
+            testContext.mock.method(repositoryFile, "openURLInBrowser", () => {});
             repositoryFile.open();
-            expect(repositoryFile.openURLInBrowser).toHaveBeenCalledWith(
+            assertOpened(
               "https://github.com/some-user/some-repo/blob/master/a/b%23/test%23hash.md",
             );
           });
@@ -116,12 +140,10 @@ describe("RepositoryFile", function () {
           await setupRepositoryFile();
         });
 
-        it("opens the GitHub.com wiki URL for the file", () => {
-          spyOn(repositoryFile, "openURLInBrowser");
+        it("opens the GitHub.com wiki URL for the file", (testContext) => {
+          testContext.mock.method(repositoryFile, "openURLInBrowser", () => {});
           repositoryFile.open();
-          expect(repositoryFile.openURLInBrowser).toHaveBeenCalledWith(
-            "https://github.com/some-user/some-repo/wiki/some-file",
-          );
+          assertOpened("https://github.com/some-user/some-repo/wiki/some-file");
         });
       });
 
@@ -133,12 +155,10 @@ describe("RepositoryFile", function () {
           await setupRepositoryFile("some-file.md");
         });
 
-        it("opens the gist.github.com URL for the file", () => {
-          spyOn(repositoryFile, "openURLInBrowser");
+        it("opens the gist.github.com URL for the file", (testContext) => {
+          testContext.mock.method(repositoryFile, "openURLInBrowser", () => {});
           repositoryFile.open();
-          expect(repositoryFile.openURLInBrowser).toHaveBeenCalledWith(
-            "https://gist.github.com/s0m3ha5h#file-some-file-md",
-          );
+          assertOpened("https://gist.github.com/s0m3ha5h#file-some-file-md");
         });
       });
 
@@ -150,12 +170,10 @@ describe("RepositoryFile", function () {
           await setupRepositoryFile();
         });
 
-        it("opens the GitHub.com blob URL for the file", () => {
-          spyOn(repositoryFile, "openURLInBrowser");
+        it("opens the GitHub.com blob URL for the file", (testContext) => {
+          testContext.mock.method(repositoryFile, "openURLInBrowser", () => {});
           repositoryFile.open();
-          expect(repositoryFile.openURLInBrowser).toHaveBeenCalledWith(
-            "https://github.com/some-user/some-repo/blob/foo/bar/some-dir/some-file.md",
-          );
+          assertOpened("https://github.com/some-user/some-repo/blob/foo/bar/some-dir/some-file.md");
         });
       });
 
@@ -167,10 +185,10 @@ describe("RepositoryFile", function () {
           await setupRepositoryFile();
         });
 
-        it("opens the GitHub.com blob URL for the file", () => {
-          spyOn(repositoryFile, "openURLInBrowser");
+        it("opens the GitHub.com blob URL for the file", (testContext) => {
+          testContext.mock.method(repositoryFile, "openURLInBrowser", () => {});
           repositoryFile.open();
-          expect(repositoryFile.openURLInBrowser).toHaveBeenCalledWith(
+          assertOpened(
             "https://github.com/some-user/some-repo/blob/a%23b%23c/some-dir/some-file.md",
           );
         });
@@ -184,12 +202,10 @@ describe("RepositoryFile", function () {
           await setupRepositoryFile();
         });
 
-        it("opens the GitHub.com blob URL for the file", () => {
-          spyOn(repositoryFile, "openURLInBrowser");
+        it("opens the GitHub.com blob URL for the file", (testContext) => {
+          testContext.mock.method(repositoryFile, "openURLInBrowser", () => {});
           repositoryFile.open();
-          expect(repositoryFile.openURLInBrowser).toHaveBeenCalledWith(
-            "https://github.com/some-user/some-repo/blob/baz/some-dir/some-file.md",
-          );
+          assertOpened("https://github.com/some-user/some-repo/blob/baz/some-dir/some-file.md");
         });
       });
 
@@ -201,12 +217,10 @@ describe("RepositoryFile", function () {
           await setupRepositoryFile();
         });
 
-        it("opens the GitHub.com blob URL for the file on the master branch", () => {
-          spyOn(repositoryFile, "openURLInBrowser");
+        it("opens the GitHub.com blob URL for the file on the master branch", (testContext) => {
+          testContext.mock.method(repositoryFile, "openURLInBrowser", () => {});
           repositoryFile.open();
-          expect(repositoryFile.openURLInBrowser).toHaveBeenCalledWith(
-            "https://github.com/some-user/some-repo/blob/master/some-dir/some-file.md",
-          );
+          assertOpened("https://github.com/some-user/some-repo/blob/master/some-dir/some-file.md");
         });
       });
 
@@ -218,28 +232,27 @@ describe("RepositoryFile", function () {
           await setupRepositoryFile();
         });
 
-        it("shows a warning", () => {
-          spyOn(lumine.notifications, "addWarning");
+        it("shows a warning", (testContext) => {
+          testContext.mock.method(lumine.notifications, "addWarning", () => {});
           repositoryFile.open();
-          expect(lumine.notifications.addWarning).toHaveBeenCalledWith(
-            "No URL is defined for this remote",
-            { detail: "Remote: null" },
-          );
+          assertWarning("No URL is defined for this remote", { detail: "Remote: null" });
         });
       });
 
       describe("when the root directory doesn't have a git repo", () => {
         beforeEach(async () => {
-          workingDirPath = temp.mkdirSync("open-repository-working-dir");
+          workingDirPath = createWorkingDir();
           await setupRepositoryFile();
         });
 
-        it("does nothing", () => {
-          spyOn(lumine.notifications, "addWarning");
+        it("does nothing", (testContext) => {
+          testContext.mock.method(lumine.notifications, "addWarning", () => {});
           repositoryFile.open();
-          expect(lumine.notifications.addWarning).toHaveBeenCalled();
-          expect(lumine.notifications.addWarning.calls.mostRecent().args[0]).toContain(
-            "No repository found",
+          assert.ok(lumine.notifications.addWarning.mock.callCount() > 0);
+          assert.ok(
+            lumine.notifications.addWarning.mock.calls
+              .at(-1)
+              .arguments[0].includes("No repository found"),
           );
         });
       });
@@ -252,10 +265,10 @@ describe("RepositoryFile", function () {
           repositoryFile = await setupRepositoryFile();
         });
 
-        it("opens a GitHub enterprise style blob URL for the file", () => {
-          spyOn(repositoryFile, "openURLInBrowser");
+        it("opens a GitHub enterprise style blob URL for the file", (testContext) => {
+          testContext.mock.method(repositoryFile, "openURLInBrowser", () => {});
           repositoryFile.open();
-          expect(repositoryFile.openURLInBrowser).toHaveBeenCalledWith(
+          assertOpened(
             "https://git.enterprize.me/some-user/some-repo/blob/master/some-dir/some-file.md",
           );
         });
@@ -269,12 +282,10 @@ describe("RepositoryFile", function () {
           repositoryFile = await setupRepositoryFile();
         });
 
-        it("opens a URL that is specified by the git config", () => {
-          spyOn(repositoryFile, "openURLInBrowser");
+        it("opens a URL that is specified by the git config", (testContext) => {
+          testContext.mock.method(repositoryFile, "openURLInBrowser", () => {});
           repositoryFile.open();
-          expect(repositoryFile.openURLInBrowser).toHaveBeenCalledWith(
-            "https://github.com/foo/bar/blob/some-branch/some-dir/some-file.md",
-          );
+          assertOpened("https://github.com/foo/bar/blob/some-branch/some-dir/some-file.md");
         });
       });
     });
@@ -288,12 +299,10 @@ describe("RepositoryFile", function () {
           await setupRepositoryFile();
         });
 
-        it("opens the GitHub.com blob URL for the file", () => {
-          spyOn(repositoryFile, "openURLInBrowser");
+        it("opens the GitHub.com blob URL for the file", (testContext) => {
+          testContext.mock.method(repositoryFile, "openURLInBrowser", () => {});
           repositoryFile.openOnMaster();
-          expect(repositoryFile.openURLInBrowser).toHaveBeenCalledWith(
-            "https://github.com/some-user/some-repo/blob/master/some-dir/some-file.md",
-          );
+          assertOpened("https://github.com/some-user/some-repo/blob/master/some-dir/some-file.md");
         });
       });
 
@@ -305,12 +314,10 @@ describe("RepositoryFile", function () {
           await setupRepositoryFile();
         });
 
-        it("opens the GitHub.com wiki URL for the file and behaves exactly like open", () => {
-          spyOn(repositoryFile, "openURLInBrowser");
+        it("opens the GitHub.com wiki URL for the file and behaves exactly like open", (testContext) => {
+          testContext.mock.method(repositoryFile, "openURLInBrowser", () => {});
           repositoryFile.openOnMaster();
-          expect(repositoryFile.openURLInBrowser).toHaveBeenCalledWith(
-            "https://github.com/some-user/some-repo/wiki/some-file",
-          );
+          assertOpened("https://github.com/some-user/some-repo/wiki/some-file");
         });
       });
 
@@ -322,12 +329,10 @@ describe("RepositoryFile", function () {
           await setupRepositoryFile("some-file.md");
         });
 
-        it("opens the gist.github.com URL for the file and behaves exactly like open", () => {
-          spyOn(repositoryFile, "openURLInBrowser");
+        it("opens the gist.github.com URL for the file and behaves exactly like open", (testContext) => {
+          testContext.mock.method(repositoryFile, "openURLInBrowser", () => {});
           repositoryFile.openOnMaster();
-          expect(repositoryFile.openURLInBrowser).toHaveBeenCalledWith(
-            "https://gist.github.com/s0m3ha5h#file-some-file-md",
-          );
+          assertOpened("https://gist.github.com/s0m3ha5h#file-some-file-md");
         });
       });
     });
@@ -341,23 +346,21 @@ describe("RepositoryFile", function () {
           await setupRepositoryFile();
         });
 
-        it("opens the GitHub.com blame URL for the file", () => {
-          spyOn(repositoryFile, "openURLInBrowser");
+        it("opens the GitHub.com blame URL for the file", (testContext) => {
+          testContext.mock.method(repositoryFile, "openURLInBrowser", () => {});
           repositoryFile.blame();
-          expect(repositoryFile.openURLInBrowser).toHaveBeenCalledWith(
-            "https://github.com/some-user/some-repo/blame/master/some-dir/some-file.md",
-          );
+          assertOpened("https://github.com/some-user/some-repo/blame/master/some-dir/some-file.md");
         });
 
         describe("when text is selected", () => {
-          it("opens the GitHub.com blame URL for the file with the selection range in the hash", () => {
+          it("opens the GitHub.com blame URL for the file with the selection range in the hash", (testContext) => {
             lumine.config.set("open-repository.includeLineNumbersInUrls", true);
-            spyOn(repositoryFile, "openURLInBrowser");
+            testContext.mock.method(repositoryFile, "openURLInBrowser", () => {});
             repositoryFile.blame([
               [0, 0],
               [1, 1],
             ]);
-            expect(repositoryFile.openURLInBrowser).toHaveBeenCalledWith(
+            assertOpened(
               "https://github.com/some-user/some-repo/blame/master/some-dir/some-file.md#L1-L2",
             );
           });
@@ -372,12 +375,10 @@ describe("RepositoryFile", function () {
           await setupRepositoryFile();
         });
 
-        it("opens the GitHub.com blame URL for the file on the master branch", () => {
-          spyOn(repositoryFile, "openURLInBrowser");
+        it("opens the GitHub.com blame URL for the file on the master branch", (testContext) => {
+          testContext.mock.method(repositoryFile, "openURLInBrowser", () => {});
           repositoryFile.blame();
-          expect(repositoryFile.openURLInBrowser).toHaveBeenCalledWith(
-            "https://github.com/some-user/some-repo/blame/master/some-dir/some-file.md",
-          );
+          assertOpened("https://github.com/some-user/some-repo/blame/master/some-dir/some-file.md");
         });
       });
 
@@ -389,14 +390,12 @@ describe("RepositoryFile", function () {
           await setupRepositoryFile();
         });
 
-        it("shows a warning and does not attempt to open a URL", () => {
-          spyOn(repositoryFile, "openURLInBrowser");
-          spyOn(lumine.notifications, "addWarning");
+        it("shows a warning and does not attempt to open a URL", (testContext) => {
+          testContext.mock.method(repositoryFile, "openURLInBrowser", () => {});
+          testContext.mock.method(lumine.notifications, "addWarning", () => {});
           repositoryFile.blame();
-          expect(lumine.notifications.addWarning).toHaveBeenCalledWith(
-            "Blames do not exist for wikis",
-          );
-          expect(repositoryFile.openURLInBrowser).not.toHaveBeenCalled();
+          assertWarning("Blames do not exist for wikis");
+          assert.equal(repositoryFile.openURLInBrowser.mock.callCount(), 0);
         });
       });
 
@@ -408,14 +407,12 @@ describe("RepositoryFile", function () {
           await setupRepositoryFile();
         });
 
-        it("shows a warning and does not attempt to open a URL", () => {
-          spyOn(repositoryFile, "openURLInBrowser");
-          spyOn(lumine.notifications, "addWarning");
+        it("shows a warning and does not attempt to open a URL", (testContext) => {
+          testContext.mock.method(repositoryFile, "openURLInBrowser", () => {});
+          testContext.mock.method(lumine.notifications, "addWarning", () => {});
           repositoryFile.blame();
-          expect(lumine.notifications.addWarning).toHaveBeenCalledWith(
-            "Blames do not exist for gists",
-          );
-          expect(repositoryFile.openURLInBrowser).not.toHaveBeenCalled();
+          assertWarning("Blames do not exist for gists");
+          assert.equal(repositoryFile.openURLInBrowser.mock.callCount(), 0);
         });
       });
     });
@@ -429,12 +426,10 @@ describe("RepositoryFile", function () {
           await setupRepositoryFile();
         });
 
-        it("opens the GitHub.com branch compare URL for the file", () => {
-          spyOn(repositoryFile, "openURLInBrowser");
+        it("opens the GitHub.com branch compare URL for the file", (testContext) => {
+          testContext.mock.method(repositoryFile, "openURLInBrowser", () => {});
           repositoryFile.openBranchCompare();
-          expect(repositoryFile.openURLInBrowser).toHaveBeenCalledWith(
-            "https://github.com/some-user/some-repo/compare/master",
-          );
+          assertOpened("https://github.com/some-user/some-repo/compare/master");
         });
       });
 
@@ -446,14 +441,12 @@ describe("RepositoryFile", function () {
           await setupRepositoryFile();
         });
 
-        it("shows a warning and does not attempt to open a URL", () => {
-          spyOn(repositoryFile, "openURLInBrowser");
-          spyOn(lumine.notifications, "addWarning");
+        it("shows a warning and does not attempt to open a URL", (testContext) => {
+          testContext.mock.method(repositoryFile, "openURLInBrowser", () => {});
+          testContext.mock.method(lumine.notifications, "addWarning", () => {});
           repositoryFile.openBranchCompare();
-          expect(lumine.notifications.addWarning).toHaveBeenCalledWith(
-            "Branches do not exist for wikis",
-          );
-          expect(repositoryFile.openURLInBrowser).not.toHaveBeenCalled();
+          assertWarning("Branches do not exist for wikis");
+          assert.equal(repositoryFile.openURLInBrowser.mock.callCount(), 0);
         });
       });
 
@@ -465,14 +458,12 @@ describe("RepositoryFile", function () {
           await setupRepositoryFile();
         });
 
-        it("shows a warning and does not attempt to open a URL", () => {
-          spyOn(repositoryFile, "openURLInBrowser");
-          spyOn(lumine.notifications, "addWarning");
+        it("shows a warning and does not attempt to open a URL", (testContext) => {
+          testContext.mock.method(repositoryFile, "openURLInBrowser", () => {});
+          testContext.mock.method(lumine.notifications, "addWarning", () => {});
           repositoryFile.openBranchCompare();
-          expect(lumine.notifications.addWarning).toHaveBeenCalledWith(
-            "Branches do not exist for gists",
-          );
-          expect(repositoryFile.openURLInBrowser).not.toHaveBeenCalled();
+          assertWarning("Branches do not exist for gists");
+          assert.equal(repositoryFile.openURLInBrowser.mock.callCount(), 0);
         });
       });
     });
@@ -486,10 +477,10 @@ describe("RepositoryFile", function () {
           await setupRepositoryFile();
         });
 
-        it("opens the GitHub.com history URL for the file", () => {
-          spyOn(repositoryFile, "openURLInBrowser");
+        it("opens the GitHub.com history URL for the file", (testContext) => {
+          testContext.mock.method(repositoryFile, "openURLInBrowser", () => {});
           repositoryFile.history();
-          expect(repositoryFile.openURLInBrowser).toHaveBeenCalledWith(
+          assertOpened(
             "https://github.com/some-user/some-repo/commits/master/some-dir/some-file.md",
           );
         });
@@ -503,10 +494,10 @@ describe("RepositoryFile", function () {
           await setupRepositoryFile();
         });
 
-        it("opens the GitHub.com history URL for the file on the master branch", () => {
-          spyOn(repositoryFile, "openURLInBrowser");
+        it("opens the GitHub.com history URL for the file on the master branch", (testContext) => {
+          testContext.mock.method(repositoryFile, "openURLInBrowser", () => {});
           repositoryFile.history();
-          expect(repositoryFile.openURLInBrowser).toHaveBeenCalledWith(
+          assertOpened(
             "https://github.com/some-user/some-repo/commits/master/some-dir/some-file.md",
           );
         });
@@ -520,12 +511,10 @@ describe("RepositoryFile", function () {
           await setupRepositoryFile();
         });
 
-        it("opens the GitHub.com wiki history URL for the file", () => {
-          spyOn(repositoryFile, "openURLInBrowser");
+        it("opens the GitHub.com wiki history URL for the file", (testContext) => {
+          testContext.mock.method(repositoryFile, "openURLInBrowser", () => {});
           repositoryFile.history();
-          expect(repositoryFile.openURLInBrowser).toHaveBeenCalledWith(
-            "https://github.com/some-user/some-repo/wiki/some-file/_history",
-          );
+          assertOpened("https://github.com/some-user/some-repo/wiki/some-file/_history");
         });
       });
 
@@ -537,12 +526,10 @@ describe("RepositoryFile", function () {
           await setupRepositoryFile("some-file.md");
         });
 
-        it("opens the gist.github.com history URL for the gist", () => {
-          spyOn(repositoryFile, "openURLInBrowser");
+        it("opens the gist.github.com history URL for the gist", (testContext) => {
+          testContext.mock.method(repositoryFile, "openURLInBrowser", () => {});
           repositoryFile.history();
-          expect(repositoryFile.openURLInBrowser).toHaveBeenCalledWith(
-            "https://gist.github.com/s0m3ha5h/revisions",
-          );
+          assertOpened("https://gist.github.com/s0m3ha5h/revisions");
         });
       });
     });
@@ -563,7 +550,8 @@ describe("RepositoryFile", function () {
               [0, 0],
               [1, 1],
             ]);
-            expect(lumine.clipboard.read()).toBe(
+            assert.equal(
+              lumine.clipboard.read(),
               "https://github.com/some-user/some-repo/blob/80b7897ceb6bd7531708509b50afeab36a4b73fd/some-dir/some-file.md#L1-L2",
             );
           });
@@ -575,7 +563,8 @@ describe("RepositoryFile", function () {
               [2, 1],
               [2, 1],
             ]);
-            expect(lumine.clipboard.read()).toBe(
+            assert.equal(
+              lumine.clipboard.read(),
               "https://github.com/some-user/some-repo/blob/80b7897ceb6bd7531708509b50afeab36a4b73fd/some-dir/some-file.md#L3",
             );
           });
@@ -596,7 +585,8 @@ describe("RepositoryFile", function () {
             [0, 0],
             [1, 1],
           ]);
-          expect(lumine.clipboard.read()).toBe(
+          assert.equal(
+            lumine.clipboard.read(),
             "https://github.com/some-user/some-repo/wiki/some-file/80b7897ceb6bd7531708509b50afeab36a4b73fd",
           );
         });
@@ -617,7 +607,8 @@ describe("RepositoryFile", function () {
               [0, 0],
               [1, 1],
             ]);
-            expect(lumine.clipboard.read()).toBe(
+            assert.equal(
+              lumine.clipboard.read(),
               "https://gist.github.com/s0m3ha5h/80b7897ceb6bd7531708509b50afeab36a4b73fd#file-some-file-md-L1-L2",
             );
           });
@@ -629,7 +620,8 @@ describe("RepositoryFile", function () {
               [2, 1],
               [2, 1],
             ]);
-            expect(lumine.clipboard.read()).toBe(
+            assert.equal(
+              lumine.clipboard.read(),
               "https://gist.github.com/s0m3ha5h/80b7897ceb6bd7531708509b50afeab36a4b73fd#file-some-file-md-L3",
             );
           });
@@ -646,12 +638,10 @@ describe("RepositoryFile", function () {
           await setupRepositoryFile();
         });
 
-        it("opens the GitHub.com repository URL", () => {
-          spyOn(repositoryFile, "openURLInBrowser");
+        it("opens the GitHub.com repository URL", (testContext) => {
+          testContext.mock.method(repositoryFile, "openURLInBrowser", () => {});
           repositoryFile.openRepository();
-          expect(repositoryFile.openURLInBrowser).toHaveBeenCalledWith(
-            "https://github.com/some-user/some-repo",
-          );
+          assertOpened("https://github.com/some-user/some-repo");
         });
       });
 
@@ -663,12 +653,10 @@ describe("RepositoryFile", function () {
           await setupRepositoryFile();
         });
 
-        it("opens the GitHub.com wiki history URL for the file", () => {
-          spyOn(repositoryFile, "openURLInBrowser");
+        it("opens the GitHub.com wiki history URL for the file", (testContext) => {
+          testContext.mock.method(repositoryFile, "openURLInBrowser", () => {});
           repositoryFile.openRepository();
-          expect(repositoryFile.openURLInBrowser).toHaveBeenCalledWith(
-            "https://github.com/some-user/some-repo/wiki",
-          );
+          assertOpened("https://github.com/some-user/some-repo/wiki");
         });
       });
 
@@ -680,12 +668,10 @@ describe("RepositoryFile", function () {
           await setupRepositoryFile("some-file.md");
         });
 
-        it("opens the gist.github.com repository URL", () => {
-          spyOn(repositoryFile, "openURLInBrowser");
+        it("opens the gist.github.com repository URL", (testContext) => {
+          testContext.mock.method(repositoryFile, "openURLInBrowser", () => {});
           repositoryFile.openRepository();
-          expect(repositoryFile.openURLInBrowser).toHaveBeenCalledWith(
-            "https://gist.github.com/s0m3ha5h",
-          );
+          assertOpened("https://gist.github.com/s0m3ha5h");
         });
       });
     });
@@ -699,12 +685,10 @@ describe("RepositoryFile", function () {
           await setupRepositoryFile();
         });
 
-        it("opens the GitHub.com issues URL", () => {
-          spyOn(repositoryFile, "openURLInBrowser");
+        it("opens the GitHub.com issues URL", (testContext) => {
+          testContext.mock.method(repositoryFile, "openURLInBrowser", () => {});
           repositoryFile.openIssues();
-          expect(repositoryFile.openURLInBrowser).toHaveBeenCalledWith(
-            "https://github.com/some-user/some-repo/issues",
-          );
+          assertOpened("https://github.com/some-user/some-repo/issues");
         });
       });
 
@@ -716,14 +700,12 @@ describe("RepositoryFile", function () {
           await setupRepositoryFile();
         });
 
-        it("shows a warning and does not attempt to open a URL", () => {
-          spyOn(repositoryFile, "openURLInBrowser");
-          spyOn(lumine.notifications, "addWarning");
+        it("shows a warning and does not attempt to open a URL", (testContext) => {
+          testContext.mock.method(repositoryFile, "openURLInBrowser", () => {});
+          testContext.mock.method(lumine.notifications, "addWarning", () => {});
           repositoryFile.openIssues();
-          expect(lumine.notifications.addWarning).toHaveBeenCalledWith(
-            "Issues do not exist for wikis",
-          );
-          expect(repositoryFile.openURLInBrowser).not.toHaveBeenCalled();
+          assertWarning("Issues do not exist for wikis");
+          assert.equal(repositoryFile.openURLInBrowser.mock.callCount(), 0);
         });
       });
 
@@ -735,14 +717,12 @@ describe("RepositoryFile", function () {
           await setupRepositoryFile();
         });
 
-        it("shows a warning and does not attempt to open a URL", () => {
-          spyOn(repositoryFile, "openURLInBrowser");
-          spyOn(lumine.notifications, "addWarning");
+        it("shows a warning and does not attempt to open a URL", (testContext) => {
+          testContext.mock.method(repositoryFile, "openURLInBrowser", () => {});
+          testContext.mock.method(lumine.notifications, "addWarning", () => {});
           repositoryFile.openIssues();
-          expect(lumine.notifications.addWarning).toHaveBeenCalledWith(
-            "Issues do not exist for gists",
-          );
-          expect(repositoryFile.openURLInBrowser).not.toHaveBeenCalled();
+          assertWarning("Issues do not exist for gists");
+          assert.equal(repositoryFile.openURLInBrowser.mock.callCount(), 0);
         });
       });
     });
@@ -756,12 +736,10 @@ describe("RepositoryFile", function () {
           await setupRepositoryFile();
         });
 
-        it("opens the GitHub.com pull requests URL", () => {
-          spyOn(repositoryFile, "openURLInBrowser");
+        it("opens the GitHub.com pull requests URL", (testContext) => {
+          testContext.mock.method(repositoryFile, "openURLInBrowser", () => {});
           repositoryFile.openPullRequests();
-          expect(repositoryFile.openURLInBrowser).toHaveBeenCalledWith(
-            "https://github.com/some-user/some-repo/pulls",
-          );
+          assertOpened("https://github.com/some-user/some-repo/pulls");
         });
       });
 
@@ -773,14 +751,12 @@ describe("RepositoryFile", function () {
           await setupRepositoryFile();
         });
 
-        it("shows a warning and does not attempt to open a URL", () => {
-          spyOn(repositoryFile, "openURLInBrowser");
-          spyOn(lumine.notifications, "addWarning");
+        it("shows a warning and does not attempt to open a URL", (testContext) => {
+          testContext.mock.method(repositoryFile, "openURLInBrowser", () => {});
+          testContext.mock.method(lumine.notifications, "addWarning", () => {});
           repositoryFile.openPullRequests();
-          expect(lumine.notifications.addWarning).toHaveBeenCalledWith(
-            "Pull requests do not exist for wikis",
-          );
-          expect(repositoryFile.openURLInBrowser).not.toHaveBeenCalled();
+          assertWarning("Pull requests do not exist for wikis");
+          assert.equal(repositoryFile.openURLInBrowser.mock.callCount(), 0);
         });
       });
 
@@ -792,14 +768,12 @@ describe("RepositoryFile", function () {
           await setupRepositoryFile();
         });
 
-        it("shows a warning and does not attempt to open a URL", () => {
-          spyOn(repositoryFile, "openURLInBrowser");
-          spyOn(lumine.notifications, "addWarning");
+        it("shows a warning and does not attempt to open a URL", (testContext) => {
+          testContext.mock.method(repositoryFile, "openURLInBrowser", () => {});
+          testContext.mock.method(lumine.notifications, "addWarning", () => {});
           repositoryFile.openPullRequests();
-          expect(lumine.notifications.addWarning).toHaveBeenCalledWith(
-            "Pull requests do not exist for gists",
-          );
-          expect(repositoryFile.openURLInBrowser).not.toHaveBeenCalled();
+          assertWarning("Pull requests do not exist for gists");
+          assert.equal(repositoryFile.openURLInBrowser.mock.callCount(), 0);
         });
       });
     });
@@ -812,95 +786,95 @@ describe("RepositoryFile", function () {
 
     it("returns the GitHub.com URL for an HTTPS remote URL", () => {
       repositoryFile.gitURL = () => "https://github.com/foo/bar.git";
-      expect(repositoryFile.repoWebURL()).toBe("https://github.com/foo/bar");
+      assert.equal(repositoryFile.repoWebURL(), "https://github.com/foo/bar");
     });
 
     it("will only strip a single .git suffix", () => {
       repositoryFile.gitURL = () => "https://github.com/foo/bar.git.git";
-      expect(repositoryFile.repoWebURL()).toBe("https://github.com/foo/bar.git");
+      assert.equal(repositoryFile.repoWebURL(), "https://github.com/foo/bar.git");
 
       repositoryFile.gitURL = () => "https://github.com/foo/bar.git.other.git";
-      expect(repositoryFile.repoWebURL()).toBe("https://github.com/foo/bar.git.other");
+      assert.equal(repositoryFile.repoWebURL(), "https://github.com/foo/bar.git.other");
     });
 
     it("returns the GitHub.com URL for an HTTP remote URL", () => {
       repositoryFile.gitURL = () => "http://github.com/foo/bar.git";
-      expect(repositoryFile.repoWebURL()).toBe("http://github.com/foo/bar");
+      assert.equal(repositoryFile.repoWebURL(), "http://github.com/foo/bar");
     });
 
     it("returns the GitHub.com URL for an SSH remote URL", () => {
       repositoryFile.gitURL = () => "git@github.com:foo/bar.git";
-      expect(repositoryFile.repoWebURL()).toBe("https://github.com/foo/bar");
+      assert.equal(repositoryFile.repoWebURL(), "https://github.com/foo/bar");
     });
 
     it("returns a GitHub enterprise URL for a non-Github.com remote URL", () => {
       repositoryFile.gitURL = () => "https://git.enterprize.me/foo/bar.git";
-      expect(repositoryFile.repoWebURL()).toBe("https://git.enterprize.me/foo/bar");
+      assert.equal(repositoryFile.repoWebURL(), "https://git.enterprize.me/foo/bar");
 
       repositoryFile.gitURL = () => "git@git.enterprize.me:foo/bar.git";
-      expect(repositoryFile.repoWebURL()).toBe("https://git.enterprize.me/foo/bar");
+      assert.equal(repositoryFile.repoWebURL(), "https://git.enterprize.me/foo/bar");
     });
 
     it("returns the GitHub.com URL for a git:// URL", () => {
       repositoryFile.gitURL = () => "git://github.com/foo/bar.git";
-      expect(repositoryFile.repoWebURL()).toBe("https://github.com/foo/bar");
+      assert.equal(repositoryFile.repoWebURL(), "https://github.com/foo/bar");
     });
 
     it("returns the GitHub.com URL for a user@github.com URL", () => {
       repositoryFile.gitURL = () => "https://user@github.com/foo/bar.git";
-      expect(repositoryFile.repoWebURL()).toBe("https://github.com/foo/bar");
+      assert.equal(repositoryFile.repoWebURL(), "https://github.com/foo/bar");
     });
 
     it("returns the GitHub.com URL for a ssh:// URL", () => {
       repositoryFile.gitURL = () => "ssh://git@github.com/foo/bar.git";
-      expect(repositoryFile.repoWebURL()).toBe("https://github.com/foo/bar");
+      assert.equal(repositoryFile.repoWebURL(), "https://github.com/foo/bar");
     });
 
     it("normalizes arbitrary SSH users and removes transport ports from browser links", () => {
       repositoryFile.gitURL = () => "ssh://alice@gitlab.example:2222/team/subgroup/repo.git/";
-      expect(repositoryFile.repoWebURL()).toBe("https://gitlab.example/team/subgroup/repo");
+      assert.equal(repositoryFile.repoWebURL(), "https://gitlab.example/team/subgroup/repo");
     });
 
     it("removes HTTP credentials while preserving the forge's port", () => {
       repositoryFile.gitURL = () => "https://alice:secret@gitlab.example:8443/team/repo.git/";
-      expect(repositoryFile.repoWebURL()).toBe("https://gitlab.example:8443/team/repo");
+      assert.equal(repositoryFile.repoWebURL(), "https://gitlab.example:8443/team/repo");
     });
 
     it("returns the Bitbucket URL for Bitbucket remotes", () => {
       repositoryFile.gitURL = () => "https://bitbucket.org/somebody/repo.git";
-      expect(repositoryFile.repoWebURL()).toBe("https://bitbucket.org/somebody/repo");
+      assert.equal(repositoryFile.repoWebURL(), "https://bitbucket.org/somebody/repo");
 
       repositoryFile.gitURL = () => "https://bitbucket.org/somebody/repo";
-      expect(repositoryFile.repoWebURL()).toBe("https://bitbucket.org/somebody/repo");
+      assert.equal(repositoryFile.repoWebURL(), "https://bitbucket.org/somebody/repo");
 
       repositoryFile.gitURL = () => "git@bitbucket.org:somebody/repo.git";
-      expect(repositoryFile.repoWebURL()).toBe("https://bitbucket.org/somebody/repo");
+      assert.equal(repositoryFile.repoWebURL(), "https://bitbucket.org/somebody/repo");
 
       repositoryFile.gitURL = () => "git@bitbucket.org:somebody/repo";
-      expect(repositoryFile.repoWebURL()).toBe("https://bitbucket.org/somebody/repo");
+      assert.equal(repositoryFile.repoWebURL(), "https://bitbucket.org/somebody/repo");
     });
 
     it("returns the GitLab URL for a GitLab remote", () => {
       repositoryFile.gitURL = () => "git@gitlab.com:foo/bar.git";
-      expect(repositoryFile.repoWebURL()).toBe("https://gitlab.com/foo/bar");
+      assert.equal(repositoryFile.repoWebURL(), "https://gitlab.com/foo/bar");
     });
 
     it("removes leading and trailing slashes", () => {
       repositoryFile.gitURL = () => "https://github.com/foo/bar/";
-      expect(repositoryFile.repoWebURL()).toBe("https://github.com/foo/bar");
+      assert.equal(repositoryFile.repoWebURL(), "https://github.com/foo/bar");
 
       repositoryFile.gitURL = () => "https://github.com/foo/bar//////";
-      expect(repositoryFile.repoWebURL()).toBe("https://github.com/foo/bar");
+      assert.equal(repositoryFile.repoWebURL(), "https://github.com/foo/bar");
 
       repositoryFile.gitURL = () => "git@github.com:/foo/bar.git";
-      expect(repositoryFile.repoWebURL()).toBe("https://github.com/foo/bar");
+      assert.equal(repositoryFile.repoWebURL(), "https://github.com/foo/bar");
     });
   });
 
   describe("when determining whether a repository is a Gist repository or not", () => {
     it("does not throw when the repository URL is a Bitbucket URL (regression)", () => {
       repositoryFile.gitURL = () => "https://bitbucket.org/somebody/repo.git";
-      expect(repositoryFile.isGistURL()).toBe(false);
+      assert.equal(repositoryFile.isGistURL(), false);
     });
   });
 
@@ -968,30 +942,32 @@ describe("RepositoryFile", function () {
         });
 
         it("builds the blob, blame and history URLs", () => {
-          expect(file.blobURL()).toBe(want.blob);
-          expect(file.blameURL()).toBe(want.blame);
-          expect(file.historyURL()).toBe(want.history);
+          assert.equal(file.blobURL(), want.blob);
+          assert.equal(file.blameURL(), want.blame);
+          assert.equal(file.historyURL(), want.history);
         });
 
         it("builds the issues, pull-request and compare URLs", () => {
-          expect(file.issuesURL()).toBe(want.issues);
-          expect(file.pullRequestsURL()).toBe(want.pulls);
-          expect(file.branchCompareURL()).toBe(want.compare);
+          assert.equal(file.issuesURL(), want.issues);
+          assert.equal(file.pullRequestsURL(), want.pulls);
+          assert.equal(file.branchCompareURL(), want.compare);
         });
 
         it("builds the correct line-range suffix", () => {
-          expect(
+          assert.equal(
             file.getLineRangeSuffix([
               [0, 0],
               [1, 1],
             ]),
-          ).toBe(want.lineMulti);
-          expect(
+            want.lineMulti,
+          );
+          assert.equal(
             file.getLineRangeSuffix([
               [2, 1],
               [2, 1],
             ]),
-          ).toBe(want.lineSingle);
+            want.lineSingle,
+          );
         });
       });
     }
@@ -1006,21 +982,21 @@ describe("RepositoryFile", function () {
 
     it("detects GitLab and Bitbucket from the host and defaults to GitHub", () => {
       const file = repoFileWithConfig();
-      expect(file.detectProvider("https://gitlab.com/foo/bar")).toBe("gitlab");
-      expect(file.detectProvider("https://gitlab.example.com/foo/bar")).toBe("gitlab");
-      expect(file.detectProvider("https://bitbucket.org/foo/bar")).toBe("bitbucket");
-      expect(file.detectProvider("https://github.com/foo/bar")).toBe("github");
-      expect(file.detectProvider("https://git.enterprize.me/foo/bar")).toBe("github");
+      assert.equal(file.detectProvider("https://gitlab.com/foo/bar"), "gitlab");
+      assert.equal(file.detectProvider("https://gitlab.example.com/foo/bar"), "gitlab");
+      assert.equal(file.detectProvider("https://bitbucket.org/foo/bar"), "bitbucket");
+      assert.equal(file.detectProvider("https://github.com/foo/bar"), "github");
+      assert.equal(file.detectProvider("https://git.enterprize.me/foo/bar"), "github");
     });
 
     it("lets an explicit git config override the detected provider", () => {
       const file = repoFileWithConfig({ "lumine.open-repository.provider": "gitlab" });
-      expect(file.detectProvider("https://git.enterprize.me/foo/bar")).toBe("gitlab");
+      assert.equal(file.detectProvider("https://git.enterprize.me/foo/bar"), "gitlab");
     });
 
     it("ignores an unknown git config override", () => {
       const file = repoFileWithConfig({ "lumine.open-repository.provider": "nope" });
-      expect(file.detectProvider("https://bitbucket.org/foo/bar")).toBe("bitbucket");
+      assert.equal(file.detectProvider("https://bitbucket.org/foo/bar"), "bitbucket");
     });
   });
 

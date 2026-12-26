@@ -103,10 +103,7 @@ describe("Open Repository menu context", () => {
     const [openedPath, { signal }] = fromPath.mock.calls.at(-1).arguments;
     assert.equal(openedPath, firstFile);
     assert.equal(Object.prototype.toString.call(signal), "[object AbortSignal]");
-    assert.deepEqual(
-      copyURL.mock.calls.map((call) => call.arguments),
-      [[range]],
-    );
+    assert.deepEqual(globalThis.callArgs(copyURL), [[range]]);
     assert.equal(pane.getActiveItem(), active);
     popup.close();
   });

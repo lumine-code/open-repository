@@ -38,7 +38,7 @@ describe("RepositoryFile", function () {
       remotes: [{ name: "origin", fetchUrl: "https://github.com/team/repo" }],
     });
     await flushMicrotasks();
-    assert.ok(pack.mainModule.pendingRequests.size === 0);
+    assert.equal(pack.mainModule.pendingRequests.size, 0);
     assert.equal(openExternal.mock.callCount(), 0);
     lumine.repositories.getForPath.mock.mockImplementation(originalGetForPath);
   });

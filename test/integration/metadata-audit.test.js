@@ -56,11 +56,7 @@ describe("Repository URL metadata boundaries", () => {
   it("keeps ordinary branch comparison in an actual unborn main repository", async () => {
     const value = await RepositoryFile.fromPath(file);
     assert.doesNotThrow(() => value.openBranchCompare());
-    assert.ok(
-      browser.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, ["https://github.com/controlled/owned/compare/main"]),
-      ),
-    );
+    globalThis.assertCalledWith(browser, "https://github.com/controlled/owned/compare/main");
   });
   it("encodes the configured branch name in a real Git configuration URL", async () => {
     const operations = repository.getOperations();
@@ -69,12 +65,9 @@ describe("Repository URL metadata boundaries", () => {
     await operations.setConfig("lumine.open-repository.branch", "feature#topic");
     const value = await RepositoryFile.fromPath(file);
     value.open();
-    assert.ok(
-      browser.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, [
-          "https://github.com/controlled/owned/blob/feature%23topic/example.txt",
-        ]),
-      ),
+    globalThis.assertCalledWith(
+      browser,
+      "https://github.com/controlled/owned/blob/feature%23topic/example.txt",
     );
   });
   it("encodes an actual wiki filename instead of treating its hash as a browser fragment", async () => {
@@ -85,23 +78,14 @@ describe("Repository URL metadata boundaries", () => {
     const value = await RepositoryFile.fromPath(wiki);
     assert.equal(value.type, "wiki");
     value.open();
-    assert.ok(
-      browser.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, [
-          "https://github.com/controlled/owned/wiki/Page%23topic",
-        ]),
-      ),
-    );
+    globalThis.assertCalledWith(browser, "https://github.com/controlled/owned/wiki/Page%23topic");
     await operations.stageFiles(["Page#topic.md"]);
     await operations.commit("Controlled wiki baseline");
     const committed = await RepositoryFile.fromPath(wiki);
     committed.history();
-    assert.ok(
-      browser.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, [
-          "https://github.com/controlled/owned/wiki/Page%23topic/_history",
-        ]),
-      ),
+    globalThis.assertCalledWith(
+      browser,
+      "https://github.com/controlled/owned/wiki/Page%23topic/_history",
     );
     committed.copyURL();
     assert.ok(

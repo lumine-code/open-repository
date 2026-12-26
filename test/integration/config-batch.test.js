@@ -1,6 +1,5 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 const RepositoryFile = require("../../lib/repository-file");
 
 describe("RepositoryFile config loading", () => {
@@ -27,11 +26,7 @@ describe("RepositoryFile config loading", () => {
     resolveRepository(repo);
 
     const file = await filePromise;
-    assert.ok(
-      resolveForPath.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, ["/repo/file.txt"]),
-      ),
-    );
+    globalThis.assertCalledWith(resolveForPath, "/repo/file.txt");
     assert.equal(ensureRefsSnapshot.mock.callCount(), 1);
     assert.equal(file.repo, repo);
   });

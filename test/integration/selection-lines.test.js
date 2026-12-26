@@ -92,10 +92,7 @@ describe("Repository URLs for editor selections", () => {
     it(`copies exactly the lines covered by ${name}`, () => {
       editor.setSelectedBufferRange(range);
       value.copyURL(editor.getSelectedBufferRange());
-      assert.deepEqual(
-        copy.mock.calls.map((call) => call.arguments),
-        [[value.shaURL() + suffix]],
-      );
+      assert.deepEqual(globalThis.callArgs(copy), [[value.shaURL() + suffix]]);
     });
   }
 });

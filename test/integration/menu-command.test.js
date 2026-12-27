@@ -161,6 +161,82 @@ describe("Open Repository menu context", () => {
     target.remove();
   });
 
+  it("releases a rejected provider's listener and preserves the previous selection", (t) => {
+    const previous = {
+      getEntryForTarget: () => null,
+      onDidChangeSelection: () => new Disposable(),
+    };
+    treeProviders.add(pack.mainModule.consumeTreeViewSelection(previous));
+    const cleanup = t.mock.fn();
+    const failure = new Error("Menu refresh failed");
+    const refresh = t.mock.method(lumine.commands, "invalidateAvailability", () => {
+      throw failure;
+    });
+    try {
+      assert.throws(
+        () =>
+          pack.mainModule.consumeTreeViewSelection({
+            getEntryForTarget: () => null,
+            onDidChangeSelection: () => new Disposable(cleanup),
+          }),
+        (error) => error === failure,
+      );
+    } finally {
+      refresh.mock.restore();
+    }
+    assert.equal(cleanup.mock.callCount(), 1);
+    assert.equal(pack.mainModule.treeSelection, previous);
+  });
+
+  it("reports both refresh and listener cleanup failures without retaining a provider", (t) => {
+    const failure = new Error("Cannot refresh commands");
+    const cleanup = new Error("Cannot detach the listener");
+    const refresh = t.mock.method(lumine.commands, "invalidateAvailability", () => {
+      throw failure;
+    });
+    try {
+      assert.throws(
+        () =>
+          pack.mainModule.consumeTreeViewSelection({
+            getEntryForTarget: () => null,
+            onDidChangeSelection: () =>
+              new Disposable(() => {
+                throw cleanup;
+              }),
+          }),
+        (error) => {
+          assert.ok(error instanceof AggregateError);
+          assert.equal(error.cause, failure);
+          assert.deepEqual(error.errors, [failure, cleanup]);
+          return true;
+        },
+      );
+    } finally {
+      refresh.mock.restore();
+    }
+    assert.equal(pack.mainModule.treeSelection, null);
+  });
+
+  it("detaches tree listeners once and ignores old cleanup across activations", async (t) => {
+    const detach = t.mock.fn();
+    const selection = {
+      getEntryForTarget: () => null,
+      onDidChangeSelection: () => new Disposable(detach),
+    };
+    const old = pack.mainModule.consumeTreeViewSelection(selection);
+    await lumine.packages.deactivatePackage("open-repository");
+    assert.equal(detach.mock.callCount(), 1);
+    pack = await lumine.packages.activatePackage("open-repository");
+    const current = pack.mainModule.consumeTreeViewSelection(selection);
+    treeProviders.add(current);
+    old.dispose();
+    assert.equal(pack.mainModule.treeSelection, selection);
+    assert.equal(detach.mock.callCount(), 1);
+    current.dispose();
+    assert.equal(pack.mainModule.treeSelection, null);
+    assert.equal(detach.mock.callCount(), 2);
+  });
+
   it("restores the prior provider when an overlapping selection provider disconnects", (t) => {
     const tree = document.createElement("div");
     tree.className = "tree-view";
